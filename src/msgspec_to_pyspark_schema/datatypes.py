@@ -26,9 +26,9 @@ class MSGSpecToPySparkSchemaConfig(Struct, frozen = True, kw_only = True):
     unconstrained_datetime_type : TimestampType | TimestampNTZType, default=TimestampType()
         Spark type of ``datetime`` values carrying no ``Meta(tz = ...)`` constraint, which
         may be either timezone-aware or naive. ``TimestampType`` accepts both, reading
-        naive values in the Spark session time zone. ``TimestampNTZType`` accepts naive
-        values only. Constrained values ignore this setting: ``Meta(tz = True)`` always 
-        maps to ``TimestampType``, and ``Meta(tz = False)`` to ``TimestampNTZType``.
+        naive values in a local time zone. ``TimestampNTZType`` accepts naive values 
+        only. Constrained values ignore this setting: ``Meta(tz = True)`` always maps to 
+        ``TimestampType``, and ``Meta(tz = False)`` to ``TimestampNTZType``.
     """
 
     integer_type: sqltypes.ShortType | sqltypes.IntegerType | sqltypes.LongType = sqltypes.LongType()
