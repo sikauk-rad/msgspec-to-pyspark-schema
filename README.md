@@ -3,9 +3,9 @@
 Small utility package that converts [msgspec](https://jcristharif.com/msgspec/) `Struct`
 schemas into PySpark schemas, and msgspec `Struct` instances into PySpark DataFrames.
 
-The schema of a dataset only has to be defined once, as a msgspec `Struct`. It can then
-be used for validation and (de)serialisation in Python and as the schema of a Spark
-DataFrame, without the two drifting apart.
+You define a dataset's schema once, as a msgspec `Struct`. That schema then drives
+validation and (de)serialisation in Python and also serves as the schema of a Spark
+DataFrame, so the two never drift apart.
 
 ## Contents
 
@@ -16,6 +16,7 @@ DataFrame, without the two drifting apart.
 - [Creating DataFrames](#creating-dataframes)
 - [Configuration](#configuration)
 - [Type mapping](#type-mapping)
+- [Date-times and time zones](#date-times-and-time-zones)
 - [Nullability](#nullability)
 - [Field names, tags and record types](#field-names-tags-and-record-types)
 - [Unsupported types and fallbacks](#unsupported-types-and-fallbacks)
@@ -97,17 +98,21 @@ df.printSchema()
 returns a `pyspark.sql.types.StructType`.
 
 ```python
+from pyspark.sql.types import IntegerType
+
+from msgspec_to_pyspark_schema import MSGSpecToPySparkSchemaConfig
+
 schema = convert_msgspec_struct_type_to_pyspark_schema(
     User,
     config = MSGSpecToPySparkSchemaConfig(integer_type = IntegerType()),
 )
 ```
 
-The struct is inspected with `msgspec.inspect.type_info` and every field is mapped
+The function inspects the struct with `msgspec.inspect.type_info` and maps every field
 recursively to the equivalent Spark type. Field order is preserved.
 
 The top-level object must be a `msgspec.Struct`. Dataclasses, `TypedDict`s and
-`NamedTuple`s are supported as nested fields, but not as the top-level type.
+`NamedTuple`s are supported as nested fields but not as the top-level type.
 
 ## Creating DataFrames
 
@@ -126,35 +131,36 @@ df = convert_msgspec_structs_to_pyspark_df(
 
 Behaviour:
 
-- If `schema` is omitted, it is inferred from the type of the first struct. `config` is
-  only used for this inference and is ignored when `schema` is supplied.
+- If you omit `schema`, it is inferred from the type of the first struct. `config` only
+  applies to this inference and is ignored when you supply `schema`.
 - If `verify_types = True`, every struct is checked to be of the same class before
-  inference. A `MSGSpecToPySparkTypeError` is raised otherwise.
-- If `structs` is empty, `schema` must be supplied. An empty DataFrame with that schema
-  is returned. Without a schema a `MSGSpecToPySparkValueError` is raised.
+  inference. Otherwise a `MSGSpecToPySparkTypeError` is raised.
+- If `structs` is empty, you must supply `schema`, and an empty DataFrame with that
+  schema is returned. Without a schema, a `MSGSpecToPySparkValueError` is raised.
 
 Instances are converted to Python builtins with `msgspec.to_builtins` before being passed
 to Spark. Types that Spark understands natively (`bytes`, `bytearray`, `datetime`,
-`date`, `time`, `timedelta`, `Decimal`) are left untouched. Everything else is converted
-by msgspec as usual: UUIDs become strings, enums become their values, sets and tuples
-become lists, and nested structs become dictionaries.
+`date`, `time`, `timedelta`, `Decimal`) are left untouched. msgspec converts everything
+else as usual: UUIDs become strings, enums become their values, sets and tuples become
+lists, and nested structs become dictionaries.
 
 ## Configuration
 
-Behaviour is controlled by `MSGSpecToPySparkSchemaConfig`, a frozen, keyword-only
+`MSGSpecToPySparkSchemaConfig` controls the behaviour. It is a frozen, keyword-only
 msgspec `Struct`.
 
-| Option                      | Default         | Description                                                                         |
-|-----------------------------|-----------------|-------------------------------------------------------------------------------------|
-| `integer_type`              | `LongType()`    | Spark type for `int`, integer enums, integer literals and integer struct tags. One of `ShortType`, `IntegerType` or `LongType`. |
-| `float_type`                | `DoubleType()`  | Spark type for `float` and float literals. One of `FloatType` or `DoubleType`.     |
-| `default_decimal_precision` | `38`            | Precision of every `DecimalType`.                                                  |
-| `default_decimal_scale`     | `18`            | Scale of every `DecimalType`.                                                      |
-| `any_to_string`             | `False`         | Map `Any` to a nullable `StringType` instead of raising.                           |
-| `nonimplemented_to_string`  | `False`         | Map otherwise unsupported types to a nullable `StringType` instead of raising.     |
+| Option                        | Default          | Description                                                                         |
+|-------------------------------|------------------|-------------------------------------------------------------------------------------|
+| `integer_type`                | `LongType()`     | Spark type for `int`, integer enums, integer literals and integer struct tags. One of `ShortType`, `IntegerType` or `LongType`. |
+| `float_type`                  | `DoubleType()`   | Spark type for `float` and float literals. One of `FloatType` or `DoubleType`.      |
+| `default_decimal_precision`   | `38`             | Precision of every `DecimalType`.                                                   |
+| `default_decimal_scale`       | `18`             | Scale of every `DecimalType`.                                                       |
+| `any_to_string`               | `False`          | Map `Any` to a nullable `StringType` instead of raising.                            |
+| `nonimplemented_to_string`    | `False`          | Map otherwise unsupported types to a nullable `StringType` instead of raising.      |
+| `unconstrained_datetime_type` | `TimestampType()`| Spark type for `datetime` fields without a `Meta(tz = ...)` constraint. One of `TimestampType` or `TimestampNTZType`. See [Date-times and time zones](#date-times-and-time-zones). |
 
 ```python
-from pyspark.sql.types import FloatType, IntegerType
+from pyspark.sql.types import FloatType, IntegerType, TimestampNTZType
 
 from msgspec_to_pyspark_schema import MSGSpecToPySparkSchemaConfig
 
@@ -163,6 +169,7 @@ config = MSGSpecToPySparkSchemaConfig(
     float_type = FloatType(),
     default_decimal_precision = 18,
     default_decimal_scale = 4,
+    unconstrained_datetime_type = TimestampNTZType(),
 )
 ```
 
@@ -180,7 +187,8 @@ config = MSGSpecToPySparkSchemaConfig(
 | `datetime.time`                                           | `TimeType`                                                |
 | `datetime.timedelta`                                      | `DayTimeIntervalType`                                     |
 | `datetime.datetime` with `Meta(tz = True)`                | `TimestampType`                                           |
-| `datetime.datetime` (otherwise)                           | `TimestampNTZType`                                        |
+| `datetime.datetime` with `Meta(tz = False)`               | `TimestampNTZType`                                        |
+| `datetime.datetime` (unconstrained)                       | `config.unconstrained_datetime_type` (default `TimestampType`) |
 | `decimal.Decimal`                                         | `DecimalType(config.default_decimal_precision, config.default_decimal_scale)` |
 | `list[T]`, `set[T]`, `frozenset[T]`, `tuple[T, ...]`      | `ArrayType(T)`                                            |
 | `dict[K, V]`                                              | `MapType(K, V)`                                           |
@@ -195,9 +203,9 @@ config = MSGSpecToPySparkSchemaConfig(
 | Anything else (e.g. `msgspec.Raw`, `msgspec.msgpack.Ext`) | `StringType` if `config.nonimplemented_to_string`, otherwise error |
 
 `Annotated` constraints and metadata (`Meta(ge = 0)`, `Meta(description = ...)`, etc.)
-are ignored for the purposes of type mapping, with the exception of `tz` on datetimes.
+do not affect type mapping. The one exception is `tz` on datetimes.
 
-Literals are mapped as follows, with `None` among the values making the result nullable:
+Literals map as follows. If `None` is among the values, the result is nullable:
 
 | Literal values           | Spark type             |
 |--------------------------|------------------------|
@@ -208,16 +216,71 @@ Literals are mapped as follows, with `None` among the values making the result n
 | only `None`              | `NullType`             |
 | any other mix            | error                  |
 
+## Date-times and time zones
+
+Spark has two timestamp types:
+
+- `TimestampType` (`TIMESTAMP`) represents an instant in time. It accepts both
+  timezone-aware and naive values and interprets naive values in a local time zone.
+- `TimestampNTZType` (`TIMESTAMP_NTZ`) represents a wall-clock time with no time zone.
+  It is intended for naive values only.
+
+msgspec lets you constrain a `datetime` with `Meta(tz = ...)`. This package uses that
+constraint when it is present and falls back to the configuration when it is absent:
+
+| Annotation                                 | Values allowed by msgspec | Spark type                           |
+|--------------------------------------------|---------------------------|--------------------------------------|
+| `Annotated[datetime, Meta(tz = True)]`     | aware only                | `TimestampType`                      |
+| `Annotated[datetime, Meta(tz = False)]`    | naive only                | `TimestampNTZType`                   |
+| `datetime`                                 | aware or naive            | `config.unconstrained_datetime_type` |
+
+An unconstrained `datetime` maps to `TimestampType` by default, because that is the only
+Spark type that can hold both aware and naive values. If you know your unconstrained
+fields only ever hold naive wall-clock times, set
+`unconstrained_datetime_type = TimestampNTZType()` instead. Constrained fields always
+follow their constraint and ignore this setting.
+
+```python
+from datetime import datetime
+from typing import Annotated
+
+from msgspec import Meta, Struct
+from pyspark.sql.types import TimestampNTZType
+
+from msgspec_to_pyspark_schema import (
+    MSGSpecToPySparkSchemaConfig,
+    convert_msgspec_struct_type_to_pyspark_schema,
+)
+
+
+class Event(Struct):
+    aware: Annotated[datetime, Meta(tz = True)]    # TimestampType
+    naive: Annotated[datetime, Meta(tz = False)]   # TimestampNTZType
+    unconstrained: datetime                        # depends on config
+
+
+convert_msgspec_struct_type_to_pyspark_schema(Event)
+# unconstrained -> TimestampType
+
+convert_msgspec_struct_type_to_pyspark_schema(
+    Event,
+    config = MSGSpecToPySparkSchemaConfig(unconstrained_datetime_type = TimestampNTZType()),
+)
+# unconstrained -> TimestampNTZType
+```
+
+For the most predictable results, annotate datetime fields with `Meta(tz = ...)` so the
+schema states explicitly what each column holds.
+
 ## Nullability
 
-A struct field is marked nullable if **either**:
+A struct field is marked nullable if **either** of these is true:
 
 - the field is not required (i.e. it has a default), or
 - the field type allows `None`.
 
-Array elements and map values are nullable if their type allows `None`. Map keys may
-never be nullable, as Spark does not support this, so `dict[str | None, V]` raises an
-error.
+Array elements and map values are nullable if their type allows `None`. Spark does not
+support nullable map keys, so `dict[str | None, V]` raises an error.
 
 ```python
 class Example(Struct):
@@ -229,18 +292,18 @@ class Example(Struct):
 
 ## Field names, tags and record types
 
-**Renamed fields.** Field names are taken from msgspec's `encode_name`, so both
-`rename = ...` on the struct and `msgspec.field(name = ...)` on individual fields are
-respected, and match the keys produced by `msgspec.to_builtins`.
+**Renamed fields.** Field names come from msgspec's `encode_name`. The package therefore
+respects both `rename = ...` on the struct and `msgspec.field(name = ...)` on individual
+fields, and the names match the keys produced by `msgspec.to_builtins`.
 
 ```python
 class Renamed(Struct, rename = 'camel'):
-    first_name: str                         # -> firstName
+    first_name: str                           # -> firstName
     last_name: str = field(name = 'surname')  # -> surname
 ```
 
 **Tagged structs.** If a struct is tagged, the tag field is prepended to the schema as a
-non-nullable column. String tags become `StringType`; integer tags become
+non-nullable column. String tags become `StringType` and integer tags become
 `config.integer_type`.
 
 ```python
@@ -258,10 +321,9 @@ convert_msgspec_struct_type_to_pyspark_schema(Cat)
 `NamedTuple`s nested within a struct are converted to `StructType`s using the same
 rules.
 
-**Recursive types.** Self-referential and mutually recursive structs cannot be
-represented as a Spark schema and raise a `MSGSpecToPySparkTypeError`. Using the same
-struct more than once in a schema (e.g. `home: Address` and `work: Address`) is
-perfectly fine.
+**Recursive types.** A Spark schema cannot represent self-referential or mutually
+recursive structs, so these raise a `MSGSpecToPySparkTypeError`. Using the same struct
+more than once in a schema (e.g. `home: Address` and `work: Address`) is fine.
 
 ## Unsupported types and fallbacks
 
@@ -274,13 +336,13 @@ Other unsupported types raise a `MSGSpecToPySparkNotImplementedError` unless
 `nonimplemented_to_string` does **not** cover `Any`.
 
 Both fallbacks only affect the **schema**. Values are not stringified, so they must
-already be strings by the time a DataFrame is built, for example by encoding them to
-JSON beforehand.
+already be strings when the DataFrame is built. For example, you can encode them to JSON
+beforehand.
 
 ## String normalisation utilities
 
-Two helpers are included for producing SQL-friendly identifiers, such as column or
-table names.
+The package includes two helpers for producing SQL-friendly identifiers, such as column
+or table names.
 
 `sql_normalise_string` works on Python strings:
 
@@ -295,31 +357,33 @@ sql_normalise_string('A' * 300)                            # 'aaa...' (255 chara
 `sql_normalise_string_col` is the PySpark equivalent and works on columns:
 
 ```python
+import pyspark.sql.functions as F
+
 from msgspec_to_pyspark_schema import sql_normalise_string_col
 
 df = df.withColumn('clean', sql_normalise_string_col('raw'))
 df = df.withColumn('clean', sql_normalise_string_col(F.col('raw'), lowercase = False))
 ```
 
-Both apply the following steps, each of which can be disabled:
+Both apply the following steps in order, and each step can be disabled:
 
 1. `sql_normalise`: replace runs of characters outside `[A-Za-z0-9_]` with a single `_`
    and strip leading and trailing underscores.
 2. `lowercase`: convert to lower case.
 3. `limit_to_255_chars`: truncate to 255 characters.
 
-`sql_normalise_string_col` also accepts a custom `pattern`, either as a string or a
-compiled `re.Pattern`. Spark evaluates it with Java regex semantics, and flags on a
-compiled pattern are discarded, so embed any flags inline instead (e.g. `(?i)`). Nulls
-remain null.
+`sql_normalise_string_col` also accepts a custom `pattern`, either as a string or as a
+compiled `re.Pattern`. Spark evaluates the pattern with Java regex semantics and
+discards flags on a compiled pattern, so embed any flags inline instead (e.g. `(?i)`).
+Nulls remain null.
 
 The two functions give identical results for ASCII input. For non-ASCII input, Python
 and Spark lower-casing may differ in rare edge cases.
 
 ## Exceptions
 
-All exceptions raised by the package inherit from `MSGSpecToPySparkException`, and also
-from the matching built-in exception, so they can be caught either way.
+Every exception raised by the package inherits from `MSGSpecToPySparkException` and also
+from the matching built-in exception, so you can catch either.
 
 | Exception                             | Built-in parent        | Raised when                                                       |
 |---------------------------------------|------------------------|-------------------------------------------------------------------|
@@ -333,20 +397,22 @@ from msgspec_to_pyspark_schema.exceptions import MSGSpecToPySparkException
 
 ## Limitations
 
-- **Decimal precision and scale** are not exposed by msgspec, so every decimal uses the
-  configured defaults.
-- **Time zones.** Only datetimes annotated with `Meta(tz = True)` map to the time
-  zone-aware `TimestampType`. A plain `datetime` field maps to `TimestampNTZType`, so
-  annotate any field that holds aware datetimes.
-- **Struct constructors do not validate types.** msgspec only validates on decoding, so a
-  `float` field constructed directly with an `int` value (e.g. `ratio = 1`) is passed to
-  Spark as an `int`, which Spark's type verification rejects. Use float values, or build
-  instances via `msgspec.convert` / decoding.
+- **Decimal precision and scale.** msgspec does not expose these, so every decimal uses
+  the configured defaults.
+- **Naive values in `TimestampType` columns.** Spark interprets these in a local time
+  zone rather than storing them as wall-clock times. If an unconstrained `datetime`
+  field holds naive wall-clock times, either annotate it with `Meta(tz = False)` or set
+  `unconstrained_datetime_type = TimestampNTZType()`. If you use `TimestampNTZType`, make
+  sure the field never holds aware values.
+- **Struct constructors do not validate types.** msgspec only validates on decoding. If
+  you construct a `float` field directly with an `int` value (e.g. `ratio = 1`), it is
+  passed to Spark as an `int`, which Spark's type verification rejects. Use float values,
+  or build instances via `msgspec.convert` or decoding.
 - **`omit_defaults = True`.** `msgspec.to_builtins` omits fields equal to their default,
-  and Spark fills missing keys with `null`. Default values are therefore lost when
-  building DataFrames from such structs.
-- **Array-like structs** are emitted as lists by msgspec and matched to the schema
-  positionally.
+  and Spark fills missing keys with `null`. Default values are therefore lost when you
+  build DataFrames from such structs.
+- **Array-like structs.** msgspec emits these as lists, which Spark matches to the
+  schema positionally.
 
 ## Development
 

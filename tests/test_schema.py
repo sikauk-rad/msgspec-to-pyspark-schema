@@ -187,7 +187,7 @@ def inspected_to_spark(
         (datetime.date, sqltypes.DateType()),
         (datetime.time, sqltypes.TimeType()),
         (datetime.timedelta, sqltypes.DayTimeIntervalType()),
-        (datetime.datetime, sqltypes.TimestampNTZType()),
+        (datetime.datetime, sqltypes.TimestampType()),
         (Annotated[datetime.datetime, Meta(tz = False)], sqltypes.TimestampNTZType()),
         (Annotated[datetime.datetime, Meta(tz = True)], sqltypes.TimestampType()),
         (Decimal, sqltypes.DecimalType(precision = 38, scale = 18)),
@@ -238,6 +238,16 @@ def test_config_controls_numeric_types() -> None:
         sqltypes.DecimalType(precision = 10, scale = 2), False,
     )
 
+
+def test_config_controls_unconstrained_datetime_type() -> None:
+    config = MSGSpecToPySparkSchemaConfig(
+        unconstrained_datetime_type = sqltypes.TimestampNTZType(),
+    )
+
+    assert to_spark(datetime.datetime, config) == (sqltypes.TimestampNTZType(), False)
+    assert to_spark(Annotated[datetime.datetime, Meta(tz = True)], config) == (
+        sqltypes.TimestampType(), False,
+    )
 
 # --------------------------------------------------------------------------------------
 # Unions

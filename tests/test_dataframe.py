@@ -1,9 +1,10 @@
 import datetime
 from decimal import Decimal
 from enum import IntEnum, StrEnum
+from typing import Annotated
 from uuid import UUID
 
-from msgspec import Struct, field
+from msgspec import Meta, Struct, field
 from pyspark.sql import SparkSession
 from pyspark.sql import types as sqltypes
 import pytest
@@ -61,7 +62,7 @@ class Rich(Struct):
     payload: bytes
     identifier: UUID
     day: datetime.date
-    moment: datetime.datetime
+    moment: Annotated[datetime.datetime, Meta(tz = False)]
     duration: datetime.timedelta
     amount: Decimal
     tags: list[str]
